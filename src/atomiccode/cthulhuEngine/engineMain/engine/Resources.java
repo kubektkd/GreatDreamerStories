@@ -1,9 +1,12 @@
 package atomiccode.cthulhuEngine.engineMain.engine;
 
+import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.assets.AssetManager;
 import com.badlogic.gdx.files.FileHandle;
-import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.Texture;
+import com.badlogic.gdx.graphics.g2d.BitmapFont;
+import com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator;
+import com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator.FreeTypeFontParameter;
 
 import javax.imageio.*;
 import java.awt.Image;
@@ -22,13 +25,20 @@ public class Resources {
     private final Map<String, Image> images = new HashMap<>();
     /** TrueType loads are expensive; {@link #getFont} is called from hot render paths (e.g. every stat row). */
     private final Map<String, Font> fontCache = new HashMap<>();
+    /** LibGDX glyph atlases; keyed like {@link #getFont}. */
+    private final Map<String, BitmapFont> bitmapFontCache = new HashMap<>();
+
+    /** Polish UI strings on top of LibGDX default glyph set. */
+    private static final String BITMAP_FONT_EXTRA_CHARS = "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ";
 
     public Texture getTexture(String path) {
         if (!assetManager.isLoaded(path, Texture.class)) {
             assetManager.load(path, Texture.class);
             assetManager.finishLoadingAsset(path);
         }
-        return assetManager.get(path, Texture.class);
+        Texture texture = assetManager.get(path, Texture.class);
+        texture.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
+        return texture;
     }
 
     public FileHandle internal(String path) {
@@ -44,6 +54,46 @@ public class Resources {
             return ImageIO.read(new File(EngineFiles.RES_FOLDER, path));
         } catch (IOException e) {
             throw new RuntimeException("Failed to load image: " + path, e);
+        }
+    }
+
+    /**
+     * Cached Milonga / Special Elite (etc.) bitmap font with linear filtering and full hinting.
+     * Paths are relative to {@code res/fonts/}, same as {@link #getFont}.
+     */
+    public BitmapFont getBitmapFont(String fontPath, int size) {
+        String key = "gdx\u0001" + fontPath + '\u0001' + size;
+        BitmapFont cached = bitmapFontCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        BitmapFont loaded = loadBitmapFontUncached(fontPath, size);
+        bitmapFontCache.put(key, loaded);
+        return loaded;
+    }
+
+    private BitmapFont loadBitmapFontUncached(String fontPath, int size) {
+        try {
+            File fontFile = EngineFiles.getResourceFile("fonts/" + fontPath);
+            if (!fontFile.exists()) {
+                System.err.println("Font file not found: " + fontFile.getAbsolutePath() + ", using default BitmapFont");
+                return new BitmapFont();
+            }
+            FreeTypeFontGenerator generator =
+                    new FreeTypeFontGenerator(Gdx.files.absolute(fontFile.getAbsolutePath()));
+            FreeTypeFontParameter param = new FreeTypeFontParameter();
+            param.size = size;
+            param.characters = FreeTypeFontGenerator.DEFAULT_CHARS + BITMAP_FONT_EXTRA_CHARS;
+            param.minFilter = Texture.TextureFilter.Linear;
+            param.magFilter = Texture.TextureFilter.Linear;
+            param.hinting = FreeTypeFontGenerator.Hinting.Full;
+            param.kerning = true;
+            BitmapFont font = generator.generateFont(param);
+            generator.dispose();
+            return font;
+        } catch (Exception e) {
+            System.err.println("Error loading FreeType font " + fontPath + ": " + e.getMessage() + ", using default BitmapFont");
+            return new BitmapFont();
         }
     }
 
@@ -99,6 +149,10 @@ public class Resources {
         assetManager.dispose();
         images.clear();
         fontCache.clear();
+        for (BitmapFont font : bitmapFontCache.values()) {
+            font.dispose();
+        }
+        bitmapFontCache.clear();
     }
 
 }

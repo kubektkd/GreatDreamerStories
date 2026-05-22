@@ -74,9 +74,10 @@ final class MainMenuLayout {
     /**
      * Draw size for the game logo art. {@code menuButtonWidth} is the width of the menu column (e.g. 200px).
      */
-    static Dimension scaledLogoDrawSize(int windowWidth, int windowHeight, BufferedImage src, int menuButtonWidth) {
-        int iw = src.getWidth();
-        int ih = src.getHeight();
+    static Dimension scaledLogoDrawSize(int windowWidth, int windowHeight, int imageWidth, int imageHeight,
+                                        int menuButtonWidth) {
+        int iw = imageWidth;
+        int ih = imageHeight;
         if (iw < 1 || ih < 1) {
             return new Dimension(1, 1);
         }
@@ -109,6 +110,10 @@ final class MainMenuLayout {
         int dw = Math.max(1, Math.round(iw * scale));
         int dh = Math.max(1, Math.round(ih * scale));
         return new Dimension(dw, dh);
+    }
+
+    static Dimension scaledLogoDrawSize(int windowWidth, int windowHeight, BufferedImage src, int menuButtonWidth) {
+        return scaledLogoDrawSize(windowWidth, windowHeight, src.getWidth(), src.getHeight(), menuButtonWidth);
     }
 
     private static float shrinkIfTallerThan(float scale, int iw, int ih, int maxHeightPx, float minRenderedWidth) {

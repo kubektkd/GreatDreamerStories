@@ -39,6 +39,9 @@ dependencies {
 
 application {
     mainClass = 'atomiccode.greatDreamerStories.Launcher'
+    if (org.gradle.internal.os.OperatingSystem.current().isMacOsX()) {
+        applicationDefaultJvmArgs = ['-XstartOnFirstThread']
+    }
 }
 
 tasks.withType(JavaCompile).configureEach {

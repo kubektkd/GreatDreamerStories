@@ -3,138 +3,216 @@ package atomiccode.greatDreamerStories.states;
 import atomiccode.cthulhuEngine.inputsOutputs.stateControl.State;
 import atomiccode.cthulhuEngine.engineMain.engine.Engine;
 import atomiccode.cthulhuEngine.engineMain.engine.EngineFiles;
+import atomiccode.cthulhuEngine.engineMain.engine.EngineRenderContext;
 import atomiccode.greatDreamerStories.Game;
 import atomiccode.greatDreamerStories.GamePreferences;
+import atomiccode.greatDreamerStories.decorations.Mist;
+import atomiccode.greatDreamerStories.decorations.Snowflake;
 import atomiccode.cthulhuEngine.ui.Button;
 import atomiccode.cthulhuEngine.ui.layout.UiAlign;
 import atomiccode.cthulhuEngine.ui.layout.UiLayoutContext;
 import atomiccode.cthulhuEngine.ui.layout.UiRect;
 import atomiccode.cthulhuEngine.ui.layout.UiStackLayout;
-import atomiccode.greatDreamerStories.decorations.Snowflake;
-import atomiccode.greatDreamerStories.decorations.Mist;
-import atomiccode.greatDreamerStories.ui.GreatDreamerTheme;
 import atomiccode.greatDreamerStories.i18n.GameTexts;
+import atomiccode.greatDreamerStories.ui.GreatDreamerTheme;
 
+import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.Cursor;
+import com.badlogic.gdx.graphics.Pixmap;
+import com.badlogic.gdx.graphics.Texture;
+import com.badlogic.gdx.graphics.g2d.BitmapFont;
+import com.badlogic.gdx.graphics.g2d.GlyphLayout;
+import com.badlogic.gdx.graphics.g2d.SpriteBatch;
+import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
+import com.badlogic.gdx.graphics.GL20;
 
-import java.awt.*;
+import java.awt.Color;
+import java.awt.Dimension;
 import java.awt.event.KeyEvent;
-import java.awt.image.BufferedImage;
-import javax.imageio.ImageIO;
 import java.io.File;
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.concurrent.atomic.AtomicBoolean;
 
+/**
+ * Main menu uses LibGDX rendering only (same rationale as {@link SplashState} on macOS).
+ * {@link Button} is kept for hit-testing and actions; drawing uses SpriteBatch / ShapeRenderer.
+ */
 public class MainMenuState implements State {
 
-    private static BufferedImage cachedMenuBackground;
-    private static BufferedImage cachedGameLogo;
-    private static BufferedImage cachedCocLogo;
-    
-    // Background image
-    private BufferedImage backgroundImage;
-    private boolean imageLoaded = false;
-    
-    // Logo images
-    private BufferedImage logoImage;
-    private boolean logoLoaded = false;
-    private BufferedImage cocLogoImage;
-    private boolean cocLogoLoaded = false;
-    
-    // Menu buttons (fixed pixels — Java2D screen space; resize only moves them via layout anchors)
+    private static final AtomicBoolean PREWARM_STARTED = new AtomicBoolean(false);
+    private static final AtomicBoolean MUSIC_PREWARM_STARTED = new AtomicBoolean(false);
+
+    private static final String MENU_BG_PATH = "backgrounds/menu/main-menu-bg.jpg";
+    private static final String GAME_LOGO_PATH = "logos/game-logo-white.png";
+    private static final String COC_LOGO_PATH = "logos/coc-logo-white.png";
+
+    private static final String[] TEXTURE_PATHS = {MENU_BG_PATH, GAME_LOGO_PATH, COC_LOGO_PATH};
+    private static final Texture[] cachedTextures = new Texture[TEXTURE_PATHS.length];
+    private static final PendingPixmap[] pendingPixmaps = new PendingPixmap[TEXTURE_PATHS.length];
+
+    /** Decode menu assets while splash is showing; GL upload happens on the main thread. */
+    public static void prewarmBitmapsAsync() {
+        if (!PREWARM_STARTED.compareAndSet(false, true)) {
+            return;
+        }
+        for (int i = 0; i < TEXTURE_PATHS.length; i++) {
+            startAsyncPixmapLoad(i);
+        }
+    }
+
+    /** LibGDX audio must run on the GLFW thread; call from {@code Gdx.app.postRunnable} during splash. */
+    public static void prewarmMenuMusicOnMainThread() {
+        if (!MUSIC_PREWARM_STARTED.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            File audioFile = EngineFiles.getResourceFile("sound/Barghest_Fell.ogg");
+            if (audioFile.exists()) {
+                Engine.instance().audioManager.loadAudio("background_music", audioFile.getAbsolutePath());
+            }
+        } catch (Exception e) {
+            System.err.println("Menu music prewarm failed: " + e.getMessage());
+            e.printStackTrace();
+        }
+    }
+
+    private static void startAsyncPixmapLoad(int index) {
+        if (cachedTextures[index] != null || pendingPixmaps[index] != null) {
+            return;
+        }
+        File file = EngineFiles.getResourceFile(TEXTURE_PATHS[index]);
+        if (!file.exists()) {
+            System.err.println("Menu asset not found: " + file.getAbsolutePath());
+            return;
+        }
+        PendingPixmap pending = new PendingPixmap();
+        pendingPixmaps[index] = pending;
+        String absolutePath = file.getAbsolutePath();
+        Thread loader = new Thread(() -> decodePixmap(pending, absolutePath), "menu-pixmap-" + index);
+        loader.setDaemon(true);
+        loader.start();
+    }
+
+    private static void decodePixmap(PendingPixmap pending, String absolutePath) {
+        try {
+            pending.pixmap = new Pixmap(Gdx.files.absolute(absolutePath));
+        } catch (Exception e) {
+            pending.failed = true;
+            System.err.println("Error decoding menu asset " + absolutePath + ": " + e.getMessage());
+            e.printStackTrace();
+        }
+    }
+
+    private static void uploadReadyTextures() {
+        for (int i = 0; i < pendingPixmaps.length; i++) {
+            PendingPixmap pending = pendingPixmaps[i];
+            if (pending == null || cachedTextures[i] != null) {
+                continue;
+            }
+            if (pending.failed) {
+                pendingPixmaps[i] = null;
+                continue;
+            }
+            Pixmap pixmap = pending.pixmap;
+            if (pixmap == null) {
+                continue;
+            }
+            cachedTextures[i] = new Texture(pixmap, true);
+            configureMenuTexture(cachedTextures[i]);
+            pixmap.dispose();
+            pending.pixmap = null;
+            pendingPixmaps[i] = null;
+        }
+    }
+
+    private static int viewportWidth() {
+        return Engine.instance().getWidth();
+    }
+
+    private static int viewportHeight() {
+        return Engine.instance().getHeight();
+    }
+
+    private static void configureMenuTexture(Texture texture) {
+        texture.setFilter(Texture.TextureFilter.MipMapLinearLinear, Texture.TextureFilter.Linear);
+    }
+
     private static final int MENU_BUTTON_WIDTH = 200;
     private static final int MENU_BUTTON_HEIGHT = 50;
     private static final int MENU_BUTTON_GAP = 20;
+    private static final int MENU_BUTTON_FONT_SIZE = 18;
+    private static final int MENU_VERSION_FONT_SIZE = 14;
+    private static final int MENU_TITLE_FALLBACK_FONT_SIZE = 48;
+    private static final String MENU_TITLE_FALLBACK = "Great Dreamer Stories";
+
     private Button startButton, settingsButton, exitButton;
     private int selectedIndex = 0;
     private Button[] menuButtons;
-    
-    
-    // Logo animation
+
     private float logoAnimationTime = 0.0f;
-    private float logoAnimationOffsetY = 0.0f; // Vertical floating offset
-    private float logoAnimationOffsetX = 0.0f; // Horizontal swaying offset
-    private final float LOGO_ANIMATION_SPEED = 1.0f; // Speed of the floating animation (half the original speed)
-    private final float LOGO_ANIMATION_AMPLITUDE_Y = 10.0f; // How far up and down it moves
-    private final float LOGO_ANIMATION_AMPLITUDE_X = 3.0f; // How far left and right it sways
-    
-    // Snowflake animation
+    private float logoAnimationOffsetY = 0.0f;
+    private float logoAnimationOffsetX = 0.0f;
+    private final float LOGO_ANIMATION_SPEED = 1.0f;
+    private final float LOGO_ANIMATION_AMPLITUDE_Y = 10.0f;
+    private final float LOGO_ANIMATION_AMPLITUDE_X = 3.0f;
+
     private ArrayList<Snowflake> snowflakes;
     private float snowflakeSpawnTimer = 0.0f;
-    private final float SNOWFLAKE_SPAWN_INTERVAL = 0.5f; // Spawn a snowflake every 0.5 seconds
-    private final int MAX_SNOWFLAKES = 20; // Maximum number of snowflakes on screen
-    
-    // Mist animation
+    private final float SNOWFLAKE_SPAWN_INTERVAL = 0.5f;
+    private final int MAX_SNOWFLAKES = 20;
+
     private ArrayList<Mist> mistParticles;
     private float mistSpawnTimer = 0.0f;
-    private final float MIST_SPAWN_INTERVAL = 2.0f; // Spawn mist every 2 seconds
-    private final int MAX_MIST_PARTICLES = 25; // Maximum number of mist particles on screen
+    private final float MIST_SPAWN_INTERVAL = 2.0f;
+    private final int MAX_MIST_PARTICLES = 25;
 
-    /** Last size we laid out mist/snow for — avoids duplicate respawn when LibGDX repeats identical resize events. */
     private int atmosphereLastViewportW = -1;
     private int atmosphereLastViewportH = -1;
 
+    private BitmapFont buttonFont;
+    private BitmapFont versionFont;
+    private BitmapFont titleFont;
+    private final GlyphLayout glyphLayout = new GlyphLayout();
+
     @Override
     public int getPriority() {
-        return 1; // Lower priority than splash screen
+        return 1;
     }
-    
+
     @Override
     public void onEnter() {
-        // Main menu initialization
-        loadBackgroundImage();
-        loadLogoImages();
+        uploadReadyTextures();
+        for (int i = 0; i < TEXTURE_PATHS.length; i++) {
+            if (cachedTextures[i] == null) {
+                startAsyncPixmapLoad(i);
+            }
+        }
+
         loadBackgroundMusic();
-        
-        // Initialize snowflake system
+
         snowflakes = new ArrayList<>();
-        
-        // Initialize mist system
         mistParticles = new ArrayList<>();
-        
-        // Spawn initial mist particles across the window width
         spawnInitialMist();
-        
-        // Initialize buttons (will be positioned in render method)
+
         startButton = new Button(0, 0, MENU_BUTTON_WIDTH, MENU_BUTTON_HEIGHT, GameTexts.tr("main_menu.start_game"));
         settingsButton = new Button(0, 0, MENU_BUTTON_WIDTH, MENU_BUTTON_HEIGHT, GameTexts.tr("main_menu.settings"));
         exitButton = new Button(0, 0, MENU_BUTTON_WIDTH, MENU_BUTTON_HEIGHT, GameTexts.tr("main_menu.exit"));
-        
-        // Set button colors
+
         Color normalColor = new Color(50, 50, 50, 200);
         Color hoverColor = new Color(70, 70, 70, 200);
         Color pressedColor = new Color(30, 30, 30, 200);
         Color textColor = Color.WHITE;
-        
+
         startButton.setColors(normalColor, hoverColor, pressedColor, textColor);
         settingsButton.setColors(normalColor, hoverColor, pressedColor, textColor);
         exitButton.setColors(normalColor, hoverColor, pressedColor, textColor);
-        
-        // Set button fonts
-        Font buttonFont = GreatDreamerTheme.archiveFont(18);
-        startButton.setFont(buttonFont);
-        settingsButton.setFont(buttonFont);
-        exitButton.setFont(buttonFont);
-        
-        // Set button actions
-        startButton.setOnClick(() -> {
-            // State change will automatically trigger fade transition
-            Engine.instance().stateProcessor.setState(new CharacterSelectState());
-        });
-        
-        settingsButton.setOnClick(() -> {
-            Engine.instance().stateProcessor.setState(new SettingsState());
-        });
-        
-        exitButton.setOnClick(() -> {
-            Engine.instance().requestClose();
-        });
-        
-        // Create button array for keyboard navigation
+
+        startButton.setOnClick(() -> Engine.instance().stateProcessor.setState(new CharacterSelectState()));
+        settingsButton.setOnClick(() -> Engine.instance().stateProcessor.setState(new SettingsState()));
+        exitButton.setOnClick(() -> Engine.instance().requestClose());
+
         menuButtons = new Button[]{startButton, settingsButton, exitButton};
-        
-        // Initialize selection state - first button should be selected by default
         for (int i = 0; i < menuButtons.length; i++) {
             menuButtons[i].setSelected(i == selectedIndex);
         }
@@ -154,10 +232,6 @@ public class MainMenuState implements State {
         syncAtmosphereViewportCache();
     }
 
-    /**
-     * Mist and snow use absolute pixels; after a resize they would stay at stale Y positions.
-     * Clear and re-seed from the bottom / top edges for the new {@link Engine} dimensions.
-     */
     private void rematerializeAtmosphericDecorAfterViewportChange() {
         if (mistParticles != null) {
             mistParticles.clear();
@@ -171,70 +245,10 @@ public class MainMenuState implements State {
     }
 
     private void syncAtmosphereViewportCache() {
-        atmosphereLastViewportW = Engine.instance().getWidth();
-        atmosphereLastViewportH = Engine.instance().getHeight();
+        atmosphereLastViewportW = viewportWidth();
+        atmosphereLastViewportH = viewportHeight();
     }
-    
-    private void loadBackgroundImage() {
-        if (cachedMenuBackground != null) {
-            backgroundImage = cachedMenuBackground;
-            imageLoaded = true;
-            return;
-        }
-        try {
-            File imageFile = EngineFiles.getResourceFile("backgrounds/menu/main-menu-bg.jpg");
-            if (imageFile.exists()) {
-                cachedMenuBackground = ImageIO.read(imageFile);
-                backgroundImage = cachedMenuBackground;
-                imageLoaded = true;
-            } else {
-                System.err.println("Background image not found: " + imageFile.getAbsolutePath());
-            }
-        } catch (IOException e) {
-            System.err.println("Error loading background image: " + e.getMessage());
-            e.printStackTrace();
-        }
-    }
-    
-    private void loadLogoImages() {
-        if (cachedGameLogo != null) {
-            logoImage = cachedGameLogo;
-            logoLoaded = true;
-        }
-        if (cachedCocLogo != null) {
-            cocLogoImage = cachedCocLogo;
-            cocLogoLoaded = true;
-        }
-        if (logoLoaded && cocLogoLoaded) {
-            return;
-        }
-        try {
-            if (!logoLoaded) {
-                File imageFile = EngineFiles.getResourceFile("logos/game-logo-white.png");
-                if (imageFile.exists()) {
-                    cachedGameLogo = ImageIO.read(imageFile);
-                    logoImage = cachedGameLogo;
-                    logoLoaded = true;
-                } else {
-                    System.err.println("Logo image not found: " + imageFile.getAbsolutePath());
-                }
-            }
-            if (!cocLogoLoaded) {
-                File imageFile = EngineFiles.getResourceFile("logos/coc-logo-white.png");
-                if (imageFile.exists()) {
-                    cachedCocLogo = ImageIO.read(imageFile);
-                    cocLogoImage = cachedCocLogo;
-                    cocLogoLoaded = true;
-                } else {
-                    System.err.println("CoC logo image not found: " + imageFile.getAbsolutePath());
-                }
-            }
-        } catch (IOException e) {
-            System.err.println("Error loading logo image: " + e.getMessage());
-            e.printStackTrace();
-        }
-    }
-    
+
     private void loadBackgroundMusic() {
         try {
             File audioFile = EngineFiles.getResourceFile("sound/Barghest_Fell.ogg");
@@ -250,34 +264,24 @@ public class MainMenuState implements State {
             e.printStackTrace();
         }
     }
-    
+
     @Override
     public void onExit() {
-        // Don't stop music here - let the new state handle music transitions
-        // The centralized audio manager will handle smooth transitions
+        buttonFont = null;
+        versionFont = null;
+        titleFont = null;
     }
-    
+
     @Override
     public void tick() {
         float deltaTime = Engine.instance().getDeltaSeconds();
-        
-        // Update logo animation
         logoAnimationTime += deltaTime * LOGO_ANIMATION_SPEED;
-        
-        // Calculate smooth floating offset using simpler, gentler wave patterns
-        // Vertical movement (up/down) - simple sine wave for smooth motion
         logoAnimationOffsetY = (float) Math.sin(logoAnimationTime) * LOGO_ANIMATION_AMPLITUDE_Y;
-        
-        // Horizontal movement (left/right) - gentle sway with different frequency
         logoAnimationOffsetX = (float) Math.sin(logoAnimationTime * 0.6 + 1.2) * LOGO_ANIMATION_AMPLITUDE_X;
-        
-        // Update snowflake system
+
         updateSnowflakes(deltaTime);
-        
-        // Update mist system
         updateMist(deltaTime);
-        
-        // Handle keyboard navigation
+
         if (Engine.instance().keyboard.keyJustPressed(KeyEvent.VK_UP)) {
             selectedIndex = (selectedIndex - 1 + menuButtons.length) % menuButtons.length;
         }
@@ -291,115 +295,97 @@ public class MainMenuState implements State {
             Engine.instance().requestClose();
         }
     }
-    
+
     private void updateSnowflakes(float deltaTime) {
-        // Spawn new snowflakes
+        if (snowflakes == null) {
+            return;
+        }
         snowflakeSpawnTimer += deltaTime;
         if (snowflakeSpawnTimer >= SNOWFLAKE_SPAWN_INTERVAL && snowflakes.size() < MAX_SNOWFLAKES) {
-            int windowWidth = Engine.instance().getWindow().getCanvas().getWidth();
-            float spawnX = (float) (Math.random() * windowWidth);
-            float spawnY = -20.0f; // Start above the screen
-            snowflakes.add(new Snowflake(spawnX, spawnY));
+            float spawnX = (float) (Math.random() * viewportWidth());
+            snowflakes.add(new Snowflake(spawnX, -20.0f));
             snowflakeSpawnTimer = 0.0f;
         }
-        
-        // Update existing snowflakes
+
         Iterator<Snowflake> iterator = snowflakes.iterator();
         while (iterator.hasNext()) {
             Snowflake snowflake = iterator.next();
-            snowflake.update(deltaTime);
-            
-            // Remove inactive snowflakes
+            snowflake.update(deltaTime, viewportHeight());
             if (!snowflake.isActive()) {
                 iterator.remove();
             }
         }
     }
-    
+
     private void spawnInitialMist() {
-        int windowWidth = Engine.instance().getWindow().getCanvas().getWidth();
-        int windowHeight = Engine.instance().getWindow().getCanvas().getHeight();
-        
-        // Spawn 15-20 initial mist particles across the window width
-        int initialMistCount = 15 + (int) (Math.random() * 6); // 15-20 particles
-        
+        if (mistParticles == null) {
+            return;
+        }
+        int windowWidth = viewportWidth();
+        int windowHeight = viewportHeight();
+        int initialMistCount = 15 + (int) (Math.random() * 6);
+
         for (int i = 0; i < initialMistCount; i++) {
-            // Distribute mist particles with more concentration in the center
             float mistX;
             float random = (float) Math.random();
-            
+
             if (random < 0.6f) {
-                // 60% of mist in the center area (smaller zone to account for large image sizes)
-                float centerStart = windowWidth * 0.4f;  // Start closer to center
-                float centerEnd = windowWidth * 0.6f;    // End closer to center
+                float centerStart = windowWidth * 0.4f;
+                float centerEnd = windowWidth * 0.6f;
                 mistX = centerStart + (float) (Math.random() * (centerEnd - centerStart));
             } else if (random < 0.8f) {
-                // 20% of mist in the left area (accounting for image size)
-                float leftEnd = windowWidth * 0.25f;  // Smaller left zone
+                float leftEnd = windowWidth * 0.25f;
                 mistX = (float) (Math.random() * leftEnd);
             } else {
-                // 20% of mist in the right area (accounting for image size)
-                float rightStart = windowWidth * 0.75f;  // Smaller right zone
+                float rightStart = windowWidth * 0.75f;
                 mistX = rightStart + (float) (Math.random() * (windowWidth - rightStart));
             }
-            
-            // Position mist in the bottom third of the screen with some variation
+
             float mistY = windowHeight - 100.0f + (float) (Math.random() * 100.0f);
-            
-            // Create mist particle
-            Mist mist = new Mist(mistX, mistY);
-            mistParticles.add(mist);
+            mistParticles.add(new Mist(mistX, mistY));
         }
     }
-    
+
     private void updateMist(float deltaTime) {
-        // Spawn new mist particles (less frequent since we have initial mist)
+        if (mistParticles == null) {
+            return;
+        }
         mistSpawnTimer += deltaTime;
         if (mistSpawnTimer >= MIST_SPAWN_INTERVAL && mistParticles.size() < MAX_MIST_PARTICLES) {
-            int windowWidth = Engine.instance().getWindow().getCanvas().getWidth();
-            int windowHeight = Engine.instance().getWindow().getCanvas().getHeight();
-            
-            // Spawn mist from both sides randomly
-            float spawnX;
-            if (Math.random() < 0.5) {
-                spawnX = 0.0f; // Start from the left side
-            } else {
-                spawnX = windowWidth; // Start from the right side
-            }
-            float spawnY = windowHeight - 50.0f + (float) (Math.random() * 50.0f); // Bottom area with variation
+            int windowWidth = viewportWidth();
+            int windowHeight = viewportHeight();
+            float spawnX = Math.random() < 0.5 ? 0.0f : windowWidth;
+            float spawnY = windowHeight - 50.0f + (float) (Math.random() * 50.0f);
             mistParticles.add(new Mist(spawnX, spawnY));
             mistSpawnTimer = 0.0f;
         }
-        
-        // Update existing mist particles
+
         Iterator<Mist> iterator = mistParticles.iterator();
         while (iterator.hasNext()) {
             Mist mist = iterator.next();
             mist.update(deltaTime);
-            
-            // Remove inactive mist particles
             if (!mist.isActive()) {
                 iterator.remove();
             }
         }
     }
-    
+
     @Override
     public void update() {
-        updateLayout();
+        uploadReadyTextures();
+        updateLayout(viewportWidth(), viewportHeight());
 
-        // Update button states
         int mouseX = Engine.instance().mouse.getX();
         int mouseY = Engine.instance().mouse.getY();
         boolean mousePressed = Engine.instance().mouse.isLeftPressed();
-        
+
         for (Button button : menuButtons) {
             button.update(mouseX, mouseY, mousePressed);
         }
-        
-        // Update selection state for keyboard navigation
+
         for (int i = 0; i < menuButtons.length; i++) {
             menuButtons[i].setSelected(i == selectedIndex);
+            menuButtons[i].setKeyboardFocusRing(i == selectedIndex);
         }
     }
 
@@ -416,20 +402,19 @@ public class MainMenuState implements State {
         return Cursor.SystemCursor.Arrow;
     }
 
-    private void updateLayout() {
+    private void updateLayout(int viewportWidth, int viewportHeight) {
         if (menuButtons == null) {
             return;
         }
 
-        UiLayoutContext context = new UiLayoutContext(Engine.instance().getWindow().getCanvas().getWidth(),
-                                                      Engine.instance().getWindow().getCanvas().getHeight());
+        UiLayoutContext context = new UiLayoutContext(viewportWidth, viewportHeight);
         int menuAnchorX = MainMenuLayout.horizontalAnchorPx(context.viewportWidth);
         int stackHeight = MENU_BUTTON_HEIGHT * menuButtons.length + MENU_BUTTON_GAP * (menuButtons.length - 1);
         int stackOriginY = MainMenuLayout.stackAreaOriginY(context.viewportHeight);
         UiRect stackArea = new UiRect(menuAnchorX - MENU_BUTTON_WIDTH / 2, stackOriginY,
-                                      MENU_BUTTON_WIDTH, stackHeight);
+                MENU_BUTTON_WIDTH, stackHeight);
         UiStackLayout buttonStack = new UiStackLayout(UiStackLayout.Direction.VERTICAL, MENU_BUTTON_GAP,
-                                                      UiAlign.STRETCH, UiAlign.START);
+                UiAlign.STRETCH, UiAlign.START);
         UiRect[] buttonRects = buttonStack.layout(stackArea, MENU_BUTTON_WIDTH, MENU_BUTTON_HEIGHT, menuButtons.length);
 
         for (int i = 0; i < menuButtons.length; i++) {
@@ -438,126 +423,219 @@ public class MainMenuState implements State {
         }
     }
 
-    
     @Override
-    public void render(Graphics g) {
-        // Get window dimensions from the engine
-        int windowWidth = Engine.instance().getWindow().getCanvas().getWidth();
-        int windowHeight = Engine.instance().getWindow().getCanvas().getHeight();
-        
-        // Draw background image if loaded, otherwise fallback to solid color
-        if (imageLoaded && backgroundImage != null) {
-            // Scale image to fill entire window (stretch to fit)
-            int imageWidth = backgroundImage.getWidth();
-            int imageHeight = backgroundImage.getHeight();
-            
-            // Calculate scaling factors to fill the window
-            float scaleX = (float) windowWidth / imageWidth;
-            float scaleY = (float) windowHeight / imageHeight;
-            
-            // Use the larger scale to fill the entire window
-            float scale = Math.max(scaleX, scaleY);
-            
-            int scaledWidth = (int) (imageWidth * scale);
-            int scaledHeight = (int) (imageHeight * scale);
-            
-            // Center the image (it will be larger than window, so we center it)
-            int imageX = (windowWidth - scaledWidth) / 2;
-            int imageY = (windowHeight - scaledHeight) / 2;
-            
-            g.drawImage(backgroundImage, imageX, imageY, scaledWidth, scaledHeight, null);
-        } else {
-            // Fallback to solid color background
-            g.setColor(new Color(20, 20, 40)); // Dark blue background
-            g.fillRect(0, 0, windowWidth, windowHeight);
+    public void render(EngineRenderContext context) {
+        int windowWidth = context.getWidth();
+        int windowHeight = context.getHeight();
+        if (windowWidth <= 0 || windowHeight <= 0) {
+            return;
         }
-        
+
+        updateLayout(windowWidth, windowHeight);
+
+        Texture background = cachedTextures[0];
+        if (background != null) {
+            drawCoverTexture(context.batch, windowWidth, windowHeight, background, 1f);
+        } else {
+            context.shapes.begin(ShapeRenderer.ShapeType.Filled);
+            context.shapes.setColor(20f / 255f, 20f / 255f, 40f / 255f, 1f);
+            context.shapes.rect(0, 0, windowWidth, windowHeight);
+            context.shapes.end();
+        }
+
         int anchorX = MainMenuLayout.horizontalAnchorPx(windowWidth);
-
-        Graphics2D g2d = (Graphics2D) g;
-
         int gapAboveStack = MainMenuLayout.gapBetweenLogoBottomAndStackTop(windowHeight);
         int stackTopForLogo = menuButtons != null ? startButton.y : MainMenuLayout.fallbackStackTopY(windowHeight);
         int menuColumnCenter = menuButtons != null ? startButton.x + MENU_BUTTON_WIDTH / 2 : anchorX;
 
-        if (logoLoaded && logoImage != null) {
-            Dimension logoDraw = MainMenuLayout.scaledLogoDrawSize(windowWidth, windowHeight, logoImage, MENU_BUTTON_WIDTH);
-            int scaledLogoWidth = logoDraw.width;
-            int scaledLogoHeight = logoDraw.height;
-
-            int logoX = menuColumnCenter - scaledLogoWidth / 2 + Math.round(logoAnimationOffsetX);
-            int logoTop = stackTopForLogo - gapAboveStack - scaledLogoHeight + Math.round(logoAnimationOffsetY);
+        Texture gameLogo = cachedTextures[1];
+        if (gameLogo != null) {
+            Dimension logoDraw = MainMenuLayout.scaledLogoDrawSize(
+                    windowWidth, windowHeight, gameLogo.getWidth(), gameLogo.getHeight(), MENU_BUTTON_WIDTH);
+            float logoX = menuColumnCenter - logoDraw.width / 2f + logoAnimationOffsetX;
+            float logoTop = stackTopForLogo - gapAboveStack - logoDraw.height + logoAnimationOffsetY;
             logoTop = Math.max(MainMenuLayout.LOGO_TOP_MIN_MARGIN_PX, logoTop);
-
-            g2d.drawImage(logoImage, logoX, logoTop, scaledLogoWidth, scaledLogoHeight, null);
+            drawTextureTopLeft(context.batch, windowHeight, gameLogo, logoX, logoTop, logoDraw.width, logoDraw.height, 1f);
         } else {
-            Font titleFont = Engine.instance().resources.getFont("Milonga/Milonga-Regular.ttf", 48);
-            g2d.setColor(Color.WHITE);
-            g2d.setFont(titleFont);
-            FontMetrics titleFm = g2d.getFontMetrics();
-            String title = "Great Dreamer Stories";
-            int titleBlockHeight = titleFm.getHeight();
-            int textTop = stackTopForLogo - gapAboveStack - titleBlockHeight + Math.round(logoAnimationOffsetY);
-            textTop = Math.max(MainMenuLayout.LOGO_TOP_MIN_MARGIN_PX, textTop);
-            int titleBaseline = textTop + titleFm.getAscent();
-            int titleX = menuColumnCenter - titleFm.stringWidth(title) / 2 + Math.round(logoAnimationOffsetX);
-            g2d.drawString(title, titleX, titleBaseline);
+            drawTitleFallback(context.batch, windowWidth, windowHeight, menuColumnCenter, stackTopForLogo, gapAboveStack);
         }
 
-        // Draw CoC logo
-        if (cocLogoLoaded && cocLogoImage != null) {
-            int logoWidth = cocLogoImage.getWidth();
-            int logoHeight = cocLogoImage.getHeight();
-
-            float scale = (float) 0.5f;
-
-            int scaledLogoWidth = (int) (logoWidth * scale);
-            int scaledLogoHeight = (int) (logoHeight * scale);
-
-            g2d.drawImage(cocLogoImage, 20, windowHeight - scaledLogoHeight - 20, scaledLogoWidth, scaledLogoHeight, null);
+        Texture cocLogo = cachedTextures[2];
+        if (cocLogo != null) {
+            float scale = 0.5f;
+            float sw = cocLogo.getWidth() * scale;
+            float sh = cocLogo.getHeight() * scale;
+            float cocTop = windowHeight - sh - 20f;
+            drawTextureTopLeft(context.batch, windowHeight, cocLogo, 20f, cocTop, sw, sh, 1f);
         }
-        
-        // Render buttons positioned by the responsive stack layout.
-        startButton.render(g);
-        settingsButton.render(g);
-        exitButton.render(g);
 
-        // Draw version
-        Font infoFont = GreatDreamerTheme.archiveFont(14);
-        g2d.setColor(new Color(200, 200, 200));
-        g2d.setFont(infoFont);
+        if (menuButtons != null) {
+            ensureFonts();
+            for (Button button : menuButtons) {
+                renderLibGdxButton(context, button, windowHeight);
+            }
+        }
+
+        drawVersionText(context.batch, windowWidth, windowHeight);
+
+        renderSnowflakes(context, windowHeight);
+        renderMist(context, windowHeight);
+    }
+
+    private void renderSnowflakes(EngineRenderContext context, int windowHeight) {
+        if (snowflakes == null || snowflakes.isEmpty()) {
+            return;
+        }
+        Gdx.gl.glEnable(GL20.GL_BLEND);
+        Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
+        context.shapes.begin(ShapeRenderer.ShapeType.Filled);
+        for (Snowflake snowflake : snowflakes) {
+            snowflake.render(context.shapes, windowHeight);
+        }
+        context.shapes.end();
+        Gdx.gl.glDisable(GL20.GL_BLEND);
+    }
+
+    private void renderMist(EngineRenderContext context, int windowHeight) {
+        if (mistParticles == null || mistParticles.isEmpty()) {
+            return;
+        }
+        context.batch.begin();
+        for (Mist mist : mistParticles) {
+            mist.render(context.batch, windowHeight);
+        }
+        context.batch.end();
+    }
+
+    /** MainMenuLayout / {@link Button} use top-left origin (y down); SpriteBatch/ShapeRenderer use bottom-left y. */
+    private static float layoutTopToDrawY(int viewportHeight, float topY, float height) {
+        return viewportHeight - topY - height;
+    }
+
+    private static float layoutBaselineToDrawY(int viewportHeight, float baselineFromTop) {
+        return viewportHeight - baselineFromTop;
+    }
+
+    private void ensureFonts() {
+        if (buttonFont == null) {
+            buttonFont = GreatDreamerTheme.archiveBitmapFont(MENU_BUTTON_FONT_SIZE);
+        }
+        if (versionFont == null) {
+            versionFont = GreatDreamerTheme.archiveBitmapFont(MENU_VERSION_FONT_SIZE);
+        }
+        if (titleFont == null) {
+            titleFont = GreatDreamerTheme.titleBitmapFont(MENU_TITLE_FALLBACK_FONT_SIZE);
+        }
+    }
+
+    private void drawTitleFallback(SpriteBatch batch, int windowWidth, int windowHeight, int menuColumnCenter,
+                                   int stackTopForLogo, int gapAboveStack) {
+        ensureFonts();
+        glyphLayout.setText(titleFont, MENU_TITLE_FALLBACK);
+        float textTop = stackTopForLogo - gapAboveStack - titleFont.getCapHeight() + logoAnimationOffsetY;
+        textTop = Math.max(MainMenuLayout.LOGO_TOP_MIN_MARGIN_PX, textTop);
+        float textX = menuColumnCenter - glyphLayout.width / 2f + logoAnimationOffsetX;
+        float baselineFromTop = textTop + titleFont.getAscent();
+        float drawY = layoutBaselineToDrawY(windowHeight, baselineFromTop);
+        batch.begin();
+        titleFont.setColor(1f, 1f, 1f, 1f);
+        titleFont.draw(batch, MENU_TITLE_FALLBACK, textX, drawY);
+        batch.end();
+    }
+
+    private void renderLibGdxButton(EngineRenderContext context, Button button, int viewportHeight) {
+        int mx = Engine.instance().mouse.getX();
+        int my = Engine.instance().mouse.getY();
+        boolean hovered = button.contains(mx, my);
+        Color bg = (button.isSelected() || hovered)
+                ? new Color(70, 70, 70, 200)
+                : new Color(50, 50, 50, 200);
+
+        float drawY = layoutTopToDrawY(viewportHeight, button.y, MENU_BUTTON_HEIGHT);
+
+        context.shapes.begin(ShapeRenderer.ShapeType.Filled);
+        context.shapes.setColor(bg.getRed() / 255f, bg.getGreen() / 255f, bg.getBlue() / 255f, bg.getAlpha() / 255f);
+        context.shapes.rect(button.x, drawY, MENU_BUTTON_WIDTH, MENU_BUTTON_HEIGHT);
+        context.shapes.end();
+
+        context.shapes.begin(ShapeRenderer.ShapeType.Line);
+        float br = button.isSelected() ? 0.85f : 0.5f;
+        context.shapes.setColor(br, br, br, 1f);
+        context.shapes.rect(button.x, drawY, MENU_BUTTON_WIDTH, MENU_BUTTON_HEIGHT);
+        if (button.isSelected()) {
+            context.shapes.setColor(0.96f, 0.96f, 0.93f, 0.78f);
+            context.shapes.rect(button.x + 1, drawY + 1, MENU_BUTTON_WIDTH - 2, MENU_BUTTON_HEIGHT - 2);
+        }
+        context.shapes.end();
+
+        String label = buttonLabel(button);
+        glyphLayout.setText(buttonFont, label);
+        float textX = button.x + (MENU_BUTTON_WIDTH - glyphLayout.width) / 2f;
+        // Match Java2D Button centering intent using measured glyph bounds (not raw ascent alone).
+        float baselineFromTop = button.y + (MENU_BUTTON_HEIGHT - glyphLayout.height) / 2f + buttonFont.getAscent();
+        float textDrawY = layoutBaselineToDrawY(viewportHeight, baselineFromTop);
+        context.batch.begin();
+        buttonFont.setColor(1f, 1f, 1f, 1f);
+        buttonFont.draw(context.batch, label, textX, textDrawY);
+        context.batch.end();
+    }
+
+    /** Button has no text getter; mirror labels from construction order via known instances. */
+    private String buttonLabel(Button button) {
+        if (button == startButton) {
+            return GameTexts.tr("main_menu.start_game");
+        }
+        if (button == settingsButton) {
+            return GameTexts.tr("main_menu.settings");
+        }
+        if (button == exitButton) {
+            return GameTexts.tr("main_menu.exit");
+        }
+        return "";
+    }
+
+    private void drawVersionText(SpriteBatch batch, int windowWidth, int windowHeight) {
+        ensureFonts();
         String version = Game.getInstance().getVersion();
         String versionText = "Version " + (version != null ? version : "Unknown");
-        FontMetrics versionMetrics = g2d.getFontMetrics();
-        int versionX = windowWidth - versionMetrics.stringWidth(versionText) - 15;
-        int versionY = windowHeight - 15;
-        g2d.drawString(versionText, versionX, versionY);
-        
-        // Render snowflakes
-        renderSnowflakes(g2d);
-        
-        // Render mist
-        renderMist(g2d);
+        glyphLayout.setText(versionFont, versionText);
+        float x = windowWidth - glyphLayout.width - 15f;
+        float baselineFromTop = windowHeight - 15f;
+        float drawY = layoutBaselineToDrawY(windowHeight, baselineFromTop);
+        batch.begin();
+        versionFont.setColor(0.78f, 0.78f, 0.78f, 1f);
+        versionFont.draw(batch, versionText, x, drawY);
+        batch.end();
     }
-    
-    private void renderSnowflakes(Graphics2D g2d) {
-        // Enable antialiasing for smooth snowflake rendering
-        g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        
-        // Render all active snowflakes
-        for (Snowflake snowflake : snowflakes) {
-            snowflake.render(g2d);
-        }
+
+    private static void drawCoverTexture(SpriteBatch batch, int windowWidth, int windowHeight, Texture texture, float alpha) {
+        int tw = texture.getWidth();
+        int th = texture.getHeight();
+        float scale = Math.max((float) windowWidth / tw, (float) windowHeight / th);
+        float sw = tw * scale;
+        float sh = th * scale;
+        float x = (windowWidth - sw) / 2f;
+        float topY = (windowHeight - sh) / 2f;
+        drawTextureTopLeft(batch, windowHeight, texture, x, topY, sw, sh, alpha);
     }
-    
-    private void renderMist(Graphics2D g2d) {
-        // Enable antialiasing for smooth mist rendering
-        g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g2d.setRenderingHint(RenderingHints.KEY_ALPHA_INTERPOLATION, RenderingHints.VALUE_ALPHA_INTERPOLATION_QUALITY);
-        
-        // Render all active mist particles
-        for (Mist mist : mistParticles) {
-            mist.render(g2d);
-        }
+
+    private static void drawTextureTopLeft(SpriteBatch batch, int viewportHeight, Texture texture,
+                                         float topLeftX, float topLeftY, float w, float h, float alpha) {
+        float drawY = layoutTopToDrawY(viewportHeight, topLeftY, h);
+        batch.begin();
+        batch.setColor(1f, 1f, 1f, alpha);
+        batch.draw(texture, topLeftX, drawY, w, h);
+        batch.setColor(1f, 1f, 1f, 1f);
+        batch.end();
+    }
+
+    @Override
+    public void dispose() {
+        onExit();
+    }
+
+    private static final class PendingPixmap {
+        volatile Pixmap pixmap;
+        volatile boolean failed;
     }
 }

@@ -13,6 +13,7 @@ import atomiccode.cthulhuEngine.engineMain.engine.EngineConfigs;
 import atomiccode.cthulhuEngine.engineMain.engine.Engine;
 import atomiccode.cthulhuEngine.inputsOutputs.windowing.Window;
 import atomiccode.greatDreamerStories.i18n.GameTexts;
+import atomiccode.greatDreamerStories.states.SplashTextureCache;
 
 /**
  * LibGDX application facade. LibGDX owns the low-level loop; cthulhuEngine
@@ -147,6 +148,7 @@ public class Game extends ApplicationAdapter {
     @Override
     public void create() {
         GameTexts.init();
+        SplashTextureCache.startAsyncDecode();
         engine = Engine.init(configs);
         applyPersistedDisplayAndAudio();
     }

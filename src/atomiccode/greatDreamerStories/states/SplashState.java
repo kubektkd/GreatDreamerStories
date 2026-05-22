@@ -2,226 +2,235 @@ package atomiccode.greatDreamerStories.states;
 
 import atomiccode.cthulhuEngine.inputsOutputs.stateControl.State;
 import atomiccode.cthulhuEngine.engineMain.engine.Engine;
-import atomiccode.cthulhuEngine.engineMain.engine.EngineFiles;
+import atomiccode.cthulhuEngine.engineMain.engine.EngineRenderContext;
 import atomiccode.greatDreamerStories.i18n.GameTexts;
 
-import java.awt.*;
-import java.awt.image.BufferedImage;
-import javax.imageio.ImageIO;
-import java.io.File;
-import java.io.IOException;
+import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.Input;
+import com.badlogic.gdx.graphics.Texture;
+import com.badlogic.gdx.graphics.g2d.BitmapFont;
+import com.badlogic.gdx.graphics.g2d.GlyphLayout;
+import com.badlogic.gdx.graphics.g2d.SpriteBatch;
+import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
 
+import java.awt.event.KeyEvent;
+
+/**
+ * Splash screens use LibGDX rendering only. The default {@link State#render(EngineRenderContext)}
+ * path uses Java2D → AWT, which can freeze the LWJGL main loop on macOS after the first frame.
+ */
 public class SplashState implements State {
 
-    private static final Font SPLASH_LOADING_FONT = new Font("Arial", Font.BOLD, 24);
+    private static final int SLIDE_DURATION_MS = 2000;
+    private static final int FADE_DURATION_MS = 500;
+    private static final int MAX_SESSION_MS = 8000;
 
-    private static final int SINGLE_SPLASH_DURATION_MS = 2000; // 2 seconds per splash
-    private static final int FADE_DURATION_MS = 500; // 0.5 seconds for fade transitions
-    
-    // Multiple splash images
-    private String[] splashImagePaths = {"splash/splashscreen-logo.jpg", "splash/splashscreen.jpg"};
-    private int currentImageIndex = 0;
-    private long imageLoadTime;
-    private boolean hasStarted = false;
-    private BufferedImage splashImage;
-    private boolean imageLoaded = false;
-    
-    // Fade transition state
-    private boolean isTransitioning = false;
-    private boolean isFadingOut = false;
-    private boolean isFadingIn = false;
-    private long fadeStartTime;
-    private boolean fadeInStarted = false;
-    
+    private enum SlidePhase {
+        HOLD,
+        FADE_OUT,
+        FADE_IN
+    }
+
+    private final GlyphLayout glyphLayout = new GlyphLayout();
+
+    private int slideIndex;
+    private SlidePhase slidePhase = SlidePhase.HOLD;
+    private long phaseStartedAtMs;
+    private long sessionStartedAtMs;
+    private Texture activeTexture;
+    private BitmapFont loadingFont;
+    private boolean skipArmed;
+    private boolean waitingForFirstTexture;
+
     @Override
     public int getPriority() {
-        return 0; // High priority for splash screen
+        return 0;
     }
-    
+
     @Override
     public void onEnter() {
-        hasStarted = true;
-        loadSplashImage();
+        SplashTextureCache.startAsyncDecode();
+        slideIndex = 0;
+        slidePhase = SlidePhase.HOLD;
+        sessionStartedAtMs = System.currentTimeMillis();
+        phaseStartedAtMs = sessionStartedAtMs;
+        skipArmed = false;
+        waitingForFirstTexture = !SplashTextureCache.isReady(0);
+        MainMenuState.prewarmBitmapsAsync();
+        Gdx.app.postRunnable(MainMenuState::prewarmMenuMusicOnMainThread);
+        refreshActiveTexture();
     }
-    
-    private void loadSplashImage() {
-        if (currentImageIndex >= splashImagePaths.length) {
-            return; // No more images to load
-        }
-        
-        try {
-            String imagePath = splashImagePaths[currentImageIndex];
-            File imageFile = EngineFiles.getResourceFile(imagePath);
-            if (imageFile.exists()) {
-                splashImage = ImageIO.read(imageFile);
-                imageLoaded = true;
-                imageLoadTime = System.currentTimeMillis();
-            } else {
-                System.err.println("Splash image not found: " + imageFile.getAbsolutePath());
-                splashImage = null;
-                imageLoaded = true;
-                imageLoadTime = System.currentTimeMillis();
-            }
-        } catch (IOException e) {
-            System.err.println("Error loading splash image: " + e.getMessage());
-            e.printStackTrace();
-            splashImage = null;
-            imageLoaded = true;
-            imageLoadTime = System.currentTimeMillis();
-        }
-    }
-    
+
     @Override
     public void onExit() {
-        hasStarted = false;
+        if (loadingFont != null) {
+            loadingFont.dispose();
+            loadingFont = null;
+        }
+        SplashTextureCache.dispose();
     }
-    
+
     @Override
     public void tick() {
-        // No deterministic logic needed for splash screen
     }
-    
+
     @Override
     public void update() {
-        if (hasStarted && !imageLoaded && currentImageIndex < splashImagePaths.length) {
-            loadSplashImage();
-        }
-        if (hasStarted && imageLoaded) {
-            long currentTime = System.currentTimeMillis();
-            long elapsedTime = currentTime - imageLoadTime; // Use image load time as reference
-            
-            if (!isTransitioning) {
-                // Check if current splash is complete
-                if (elapsedTime >= SINGLE_SPLASH_DURATION_MS) {
-                    // Start fade transition to next image
-                    startImageTransition();
-                }
-            } else {
-                // Handle fade transition
-                handleFadeTransition(currentTime);
-            }
-        }
-    }
-    
-    private void startImageTransition() {
-        if (isTransitioning) return; // Already transitioning
-        
-        currentImageIndex++;
-        if (currentImageIndex < splashImagePaths.length) {
-            // Start fade out to switch to next image
-            isTransitioning = true;
-            isFadingOut = true;
-            isFadingIn = false;
-            fadeStartTime = System.currentTimeMillis();
-        } else {
-            // All splash screens complete, transition to main menu
-            Engine.instance().stateProcessor.setState(new MainMenuState());
-        }
-    }
-    
-    private void handleFadeTransition(long currentTime) {
-        if (isFadingOut) {
-            long fadeElapsed = currentTime - fadeStartTime;
-            
-            // Check if fade out is complete
-            if (fadeElapsed >= FADE_DURATION_MS) {
-                // Fade out complete, switch image
-                isFadingOut = false;
-                isFadingIn = true;
-                fadeInStarted = false; // Reset fade in start flag
-                
-                // Load next image
-                imageLoaded = false;
-                loadSplashImage();
-            }
-        } else if (isFadingIn) {
-            // Only start fade in when image is actually loaded
-            if (imageLoaded && !fadeInStarted) {
-                // Start fade in now that image is loaded
-                fadeStartTime = currentTime;
-                fadeInStarted = true;
-            }
-            
-            if (isFadingIn && fadeInStarted) {
-                long fadeElapsed = currentTime - fadeStartTime;
-                
-                // Check if fade in is complete
-                if (fadeElapsed >= FADE_DURATION_MS) {
-                    // Fade in complete, transition finished
-                    isFadingIn = false;
-                    isTransitioning = false;
-                    fadeInStarted = false;
-                }
-            }
-        }
-    }
-    
-    @Override
-    public void render(Graphics g) {
-        // Get window dimensions from the engine
-        int windowWidth = Engine.instance().getWindow().getCanvas().getWidth();
-        int windowHeight = Engine.instance().getWindow().getCanvas().getHeight();
+        SplashTextureCache.uploadReadyTextures();
+        refreshActiveTexture();
 
-        // Draw splash image if loaded
-        if (imageLoaded && splashImage != null) {
-            // Draw black background first
-            g.setColor(Color.BLACK);
-            g.fillRect(0, 0, windowWidth, windowHeight);
-            
-            // Scale image to fill entire window (stretch to fit)
-            int imageWidth = splashImage.getWidth();
-            int imageHeight = splashImage.getHeight();
-            
-            // Calculate scaling factors to fill the window
-            float scaleX = (float) windowWidth / imageWidth;
-            float scaleY = (float) windowHeight / imageHeight;
-            
-            // Use the larger scale to fill the entire window
-            float scale = Math.max(scaleX, scaleY);
-            
-            int scaledWidth = (int) (imageWidth * scale);
-            int scaledHeight = (int) (imageHeight * scale);
-            
-            // Center the image (it will be larger than window, so we center it)
-            int imageX = (windowWidth - scaledWidth) / 2;
-            int imageY = (windowHeight - scaledHeight) / 2;
-            
-            // Calculate fade alpha
-            float alpha = 1.0f;
-            if (isTransitioning) {
-                long currentTime = System.currentTimeMillis();
-                long fadeElapsed = currentTime - fadeStartTime;
-                float progress = Math.min(1.0f, (float) fadeElapsed / FADE_DURATION_MS);
-                
-                if (isFadingOut) {
-                    alpha = 1.0f - progress; // Fade from 1 to 0
-                } else if (isFadingIn) {
-                    if (fadeInStarted) {
-                        alpha = progress; // Fade from 0 to 1
+        long now = System.currentTimeMillis();
+
+        if (isSkipPressed()) {
+            goToMainMenu();
+            return;
+        }
+
+        if (now - sessionStartedAtMs >= MAX_SESSION_MS) {
+            goToMainMenu();
+            return;
+        }
+
+        if (waitingForFirstTexture) {
+            if (SplashTextureCache.isReady(0)) {
+                waitingForFirstTexture = false;
+                phaseStartedAtMs = now;
+            } else {
+                return;
+            }
+        }
+
+        long phaseElapsed = now - phaseStartedAtMs;
+
+        switch (slidePhase) {
+            case HOLD -> {
+                if (phaseElapsed >= SLIDE_DURATION_MS) {
+                    if (slideIndex + 1 < SplashTextureCache.SPLASH_PATHS.length) {
+                        beginFadeOut(now);
                     } else {
-                        alpha = 0.0f; // Stay black while waiting for image to load
+                        goToMainMenu();
                     }
                 }
             }
-            
-            // Draw the scaled image with alpha
-            Graphics2D g2d = (Graphics2D) g;
-            g2d.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
-            g2d.drawImage(splashImage, imageX, imageY, scaledWidth, scaledHeight, null);
-            g2d.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 1.0f));
-        } else {
-            // Show loading screen while image is being loaded
-            g.setColor(Color.BLACK);
-            g.fillRect(0, 0, windowWidth, windowHeight);
-            g.setColor(Color.WHITE);
-            g.setFont(SPLASH_LOADING_FONT);
-            FontMetrics metrics = g.getFontMetrics(SPLASH_LOADING_FONT);
-            String message = GameTexts.tr("splash.title");
-            String loadingMessage = GameTexts.tr("splash.loading");
-            int x = (windowWidth - metrics.stringWidth(message)) / 2;
-            int y = windowHeight / 2;
-            g.drawString(message, x, y);
-            g.drawString(loadingMessage, x + 75, y + 35);
+            case FADE_OUT -> {
+                if (phaseElapsed >= FADE_DURATION_MS) {
+                    slideIndex++;
+                    refreshActiveTexture();
+                    beginFadeIn(now);
+                }
+            }
+            case FADE_IN -> {
+                if (phaseElapsed >= FADE_DURATION_MS) {
+                    slidePhase = SlidePhase.HOLD;
+                    phaseStartedAtMs = now;
+                }
+            }
         }
+    }
+
+    private void refreshActiveTexture() {
+        activeTexture = SplashTextureCache.getTexture(slideIndex);
+    }
+
+    private void beginFadeOut(long now) {
+        slidePhase = SlidePhase.FADE_OUT;
+        phaseStartedAtMs = now;
+    }
+
+    private void beginFadeIn(long now) {
+        slidePhase = SlidePhase.FADE_IN;
+        phaseStartedAtMs = now;
+    }
+
+    private float slideAlpha() {
+        long elapsed = System.currentTimeMillis() - phaseStartedAtMs;
+        float progress = Math.min(1f, (float) elapsed / FADE_DURATION_MS);
+        return switch (slidePhase) {
+            case HOLD -> 1f;
+            case FADE_OUT -> 1f - progress;
+            case FADE_IN -> progress;
+        };
+    }
+
+    private boolean isSkipPressed() {
+        if (!skipArmed) {
+            skipArmed = true;
+            return false;
+        }
+        if (Gdx.input.justTouched()) {
+            return true;
+        }
+        if (Gdx.input.isKeyJustPressed(Input.Keys.SPACE)
+                || Gdx.input.isKeyJustPressed(Input.Keys.ENTER)
+                || Gdx.input.isKeyJustPressed(Input.Keys.ESCAPE)) {
+            return true;
+        }
+        return Engine.instance().keyboard.keyJustPressed(KeyEvent.VK_SPACE)
+                || Engine.instance().keyboard.keyJustPressed(KeyEvent.VK_ENTER)
+                || Engine.instance().keyboard.keyJustPressed(KeyEvent.VK_ESCAPE);
+    }
+
+    private void goToMainMenu() {
+        Engine.instance().stateProcessor.setState(new MainMenuState());
+    }
+
+    @Override
+    public void render(EngineRenderContext context) {
+        int w = context.getWidth();
+        int h = context.getHeight();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+
+        context.shapes.begin(ShapeRenderer.ShapeType.Filled);
+        context.shapes.setColor(0f, 0f, 0f, 1f);
+        context.shapes.rect(0, 0, w, h);
+        context.shapes.end();
+
+        float alpha = slideAlpha();
+        if (activeTexture != null && alpha > 0f) {
+            drawTexture(context.batch, w, h, activeTexture, alpha);
+        } else if (shouldShowLoadingFallback()) {
+            drawLoadingText(context.batch, w, h);
+        }
+    }
+
+    /** Black screen while decoding; fallback text only when load failed or session timed out on a missing asset. */
+    private boolean shouldShowLoadingFallback() {
+        if (slidePhase == SlidePhase.FADE_OUT) {
+            return false;
+        }
+        return SplashTextureCache.hasFailed(slideIndex);
+    }
+
+    private static void drawTexture(SpriteBatch batch, int windowWidth, int windowHeight, Texture texture, float alpha) {
+        int tw = texture.getWidth();
+        int th = texture.getHeight();
+        float scale = Math.max((float) windowWidth / tw, (float) windowHeight / th);
+        float sw = tw * scale;
+        float sh = th * scale;
+        float x = (windowWidth - sw) / 2f;
+        float y = (windowHeight - sh) / 2f;
+        batch.begin();
+        batch.setColor(1f, 1f, 1f, alpha);
+        batch.draw(texture, x, y, sw, sh);
+        batch.setColor(1f, 1f, 1f, 1f);
+        batch.end();
+    }
+
+    private void drawLoadingText(SpriteBatch batch, int windowWidth, int windowHeight) {
+        if (loadingFont == null) {
+            loadingFont = new BitmapFont();
+        }
+        String message = GameTexts.tr("splash.title");
+        String loadingMessage = GameTexts.tr("splash.loading");
+        batch.begin();
+        loadingFont.setColor(1f, 1f, 1f, 1f);
+        glyphLayout.setText(loadingFont, message);
+        float x = (windowWidth - glyphLayout.width) / 2f;
+        float y = windowHeight / 2f;
+        loadingFont.draw(batch, message, x, y);
+        loadingFont.draw(batch, loadingMessage, x + 75f, y - 35f);
+        batch.end();
     }
 }

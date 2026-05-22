@@ -2,6 +2,11 @@ package atomiccode.greatDreamerStories.decorations;
 
 import atomiccode.cthulhuEngine.engineMain.engine.Engine;
 import atomiccode.cthulhuEngine.engineMain.engine.EngineFiles;
+import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.graphics.Pixmap;
+import com.badlogic.gdx.graphics.Texture;
+import com.badlogic.gdx.graphics.g2d.SpriteBatch;
+
 import java.awt.*;
 import java.awt.image.BufferedImage;
 import javax.imageio.ImageIO;
@@ -13,6 +18,9 @@ public class Mist {
     /** Shared mist textures — loaded once. Each Mist instance used to call ImageIO 6× on construction. */
     private static volatile BufferedImage[] SHARED_MIST_IMAGES;
     private static volatile boolean SHARED_LOAD_ATTEMPTED;
+
+    private static volatile Texture[] SHARED_MIST_TEXTURES;
+    private static volatile boolean SHARED_TEXTURE_LOAD_ATTEMPTED;
     private float x, y;
     private float velocityX;
     private float size;
@@ -35,6 +43,7 @@ public class Mist {
     private static final float FADE_OUT_DURATION = 1.5f;
     
     private BufferedImage currentMistImage;
+    private int currentMistTextureIndex = -1;
     private boolean imageLoaded = false;
     private boolean flipHorizontal = false;
     private boolean flipVertical = false;
@@ -181,17 +190,18 @@ public class Mist {
             return;
         }
 
-        java.util.List<BufferedImage> validImages = new java.util.ArrayList<>();
-        for (BufferedImage img : shared) {
-            if (img != null) {
-                validImages.add(img);
+        java.util.List<Integer> validIndices = new java.util.ArrayList<>();
+        for (int i = 0; i < shared.length; i++) {
+            if (shared[i] != null) {
+                validIndices.add(i);
             }
         }
 
-        imageLoaded = !validImages.isEmpty();
-        if (!validImages.isEmpty()) {
-            int randomIndex = (int) (Math.random() * validImages.size());
-            this.currentMistImage = validImages.get(randomIndex);
+        imageLoaded = !validIndices.isEmpty();
+        if (!validIndices.isEmpty()) {
+            int pick = (int) (Math.random() * validIndices.size());
+            currentMistTextureIndex = validIndices.get(pick);
+            currentMistImage = shared[currentMistTextureIndex];
         }
     }
     
@@ -257,8 +267,94 @@ public class Mist {
         // Restore transform
         g.dispose();
     }
-    
-    
+
+    /** Top-left layout coordinates (y down); {@code viewportHeight} converts to LibGDX bottom-left space. */
+    public void render(SpriteBatch batch, int viewportHeight) {
+        if (!isActive || !imageLoaded || currentMistTextureIndex < 0) {
+            return;
+        }
+        ensureSharedMistTexturesLoaded();
+        Texture[] textures = SHARED_MIST_TEXTURES;
+        if (textures == null || currentMistTextureIndex >= textures.length) {
+            return;
+        }
+        Texture texture = textures[currentMistTextureIndex];
+        if (texture == null) {
+            return;
+        }
+
+        float sizePulse = (float) (Math.sin(animationTime) * sizeVariation);
+        float currentSize = size + sizePulse;
+        float alphaPulse = (float) (Math.sin(animationTime * 0.7 + 1.2) * alphaVariation);
+        float baseAlpha = Math.max(0.05f, Math.min(0.4f, alpha + alphaPulse));
+        float currentAlpha = baseAlpha * transitionAlpha;
+
+        int imageWidth = texture.getWidth();
+        int imageHeight = texture.getHeight();
+        float scale = currentSize / Math.max(imageWidth, imageHeight);
+        float scaledWidth = imageWidth * scale;
+        float scaledHeight = imageHeight * scale;
+
+        float drawX = x - scaledWidth / 2f;
+        float topY = y - scaledHeight / 2f;
+        float drawY = viewportHeight - topY - scaledHeight;
+
+        float drawW = flipHorizontal ? -scaledWidth : scaledWidth;
+        float drawH = flipVertical ? -scaledHeight : scaledHeight;
+        if (flipHorizontal) {
+            drawX += scaledWidth;
+        }
+        if (flipVertical) {
+            drawY += scaledHeight;
+        }
+
+        batch.setColor(1f, 1f, 1f, currentAlpha);
+        batch.draw(texture, drawX, drawY, drawW, drawH);
+        batch.setColor(1f, 1f, 1f, 1f);
+    }
+
+    private static void ensureSharedMistTexturesLoaded() {
+        if (SHARED_TEXTURE_LOAD_ATTEMPTED) {
+            return;
+        }
+        synchronized (Mist.class) {
+            if (SHARED_TEXTURE_LOAD_ATTEMPTED) {
+                return;
+            }
+            try {
+                SHARED_MIST_TEXTURES = new Texture[]{
+                        loadMistTexture("misc/mist.png"),
+                        loadMistTexture("misc/mist2.png"),
+                        loadMistTexture("misc/mist3.png"),
+                        loadMistTexture("misc/mist4.png"),
+                        loadMistTexture("misc/mist5.png"),
+                        loadMistTexture("misc/mist6.png"),
+                };
+            } catch (Exception e) {
+                System.err.println("Error loading LibGDX mist textures: " + e.getMessage());
+                e.printStackTrace();
+            }
+            SHARED_TEXTURE_LOAD_ATTEMPTED = true;
+        }
+    }
+
+    private static Texture loadMistTexture(String path) {
+        try {
+            File mistFile = EngineFiles.getResourceFile(path);
+            if (!mistFile.exists()) {
+                return null;
+            }
+            Pixmap pixmap = new Pixmap(Gdx.files.absolute(mistFile.getAbsolutePath()));
+            Texture texture = new Texture(pixmap, true);
+            pixmap.dispose();
+            texture.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
+            return texture;
+        } catch (Exception e) {
+            System.err.println("Error loading mist texture " + path + ": " + e.getMessage());
+            return null;
+        }
+    }
+
     public boolean isActive() {
         return isActive;
     }

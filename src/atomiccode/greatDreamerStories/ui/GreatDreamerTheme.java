@@ -2,6 +2,7 @@ package atomiccode.greatDreamerStories.ui;
 
 import atomiccode.cthulhuEngine.engineMain.engine.Engine;
 import atomiccode.cthulhuEngine.ui.Button;
+import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import atomiccode.cthulhuEngine.ui.Dropdown;
 import atomiccode.cthulhuEngine.ui.TextInput;
 import atomiccode.cthulhuEngine.ui.Tooltip;
@@ -48,6 +49,14 @@ public class GreatDreamerTheme {
 
     public static Font titleFont(int size) {
         return Engine.instance().resources.getFont(TITLE_FONT_PATH, size);
+    }
+
+    public static BitmapFont archiveBitmapFont(int size) {
+        return Engine.instance().resources.getBitmapFont(ARCHIVE_FONT_PATH, size);
+    }
+
+    public static BitmapFont titleBitmapFont(int size) {
+        return Engine.instance().resources.getBitmapFont(TITLE_FONT_PATH, size);
     }
 
     public static void stylePrimaryButton(Button button, Font font) {

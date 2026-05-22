@@ -70,6 +70,17 @@ public class StateProcessor {
     }
     
     /**
+     * Switches state immediately (no fade). Use splash → menu on macOS so a fade + Java2D handoff does not stall.
+     */
+    public void replaceState(State newState) {
+        finishTransition();
+        if (newState == null || newState == stateManager.getCurrentState()) {
+            return;
+        }
+        stateManager.setState(newState);
+    }
+
+    /**
      * Set state with automatic fade transition
      */
     public void setState(State newState) {

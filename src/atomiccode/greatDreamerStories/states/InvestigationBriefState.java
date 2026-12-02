@@ -312,8 +312,8 @@ public class InvestigationBriefState implements State {
     }
 
     private void updateLayout() {
-        int windowWidth = Engine.instance().getWindow().getCanvas().getWidth();
-        int windowHeight = Engine.instance().getWindow().getCanvas().getHeight();
+        int windowWidth = Engine.instance().getWindow().getWidth();
+        int windowHeight = Engine.instance().getWindow().getHeight();
         layout = GeneralMenuLayout.fromViewport(windowWidth, windowHeight);
 
         int bodyBottom = layout.content.bottom() - 78;
@@ -349,8 +349,8 @@ public class InvestigationBriefState implements State {
     @Override
     public void render(Graphics g) {
         // Get window dimensions
-        int windowWidth = Engine.instance().getWindow().getCanvas().getWidth();
-        int windowHeight = Engine.instance().getWindow().getCanvas().getHeight();
+        int windowWidth = Engine.instance().getWindow().getWidth();
+        int windowHeight = Engine.instance().getWindow().getHeight();
         Graphics2D g2d = (Graphics2D) g;
         Resources.enableAntialiasing(g2d);
 

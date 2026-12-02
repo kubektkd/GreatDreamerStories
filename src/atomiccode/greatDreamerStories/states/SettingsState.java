@@ -592,8 +592,8 @@ public class SettingsState implements State {
     }
 
     private void updateLayout() {
-        int windowWidth = Engine.instance().getWindow().getCanvas().getWidth();
-        int windowHeight = Engine.instance().getWindow().getCanvas().getHeight();
+        int windowWidth = Engine.instance().getWindow().getWidth();
+        int windowHeight = Engine.instance().getWindow().getHeight();
         layout = GeneralMenuLayout.fromViewport(windowWidth, windowHeight);
 
         int bodyBottom = layout.content.bottom() - MenuSettingsSliderPanel.BODY_ACTION_RESERVE_PX;
@@ -780,8 +780,8 @@ public class SettingsState implements State {
 
     @Override
     public void render(Graphics g) {
-        int windowWidth = Engine.instance().getWindow().getCanvas().getWidth();
-        int windowHeight = Engine.instance().getWindow().getCanvas().getHeight();
+        int windowWidth = Engine.instance().getWindow().getWidth();
+        int windowHeight = Engine.instance().getWindow().getHeight();
         Graphics2D g2d = (Graphics2D) g;
         Resources.enableAntialiasing(g2d);
 

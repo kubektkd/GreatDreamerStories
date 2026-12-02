@@ -214,8 +214,8 @@ public class CharacterSelectState implements State {
     }
     
     private void updateLayout() {
-        int windowWidth = Engine.instance().getWindow().getCanvas().getWidth();
-        int windowHeight = Engine.instance().getWindow().getCanvas().getHeight();
+        int windowWidth = Engine.instance().getWindow().getWidth();
+        int windowHeight = Engine.instance().getWindow().getHeight();
         layout = GeneralMenuLayout.fromViewport(windowWidth, windowHeight);
         UiGridLayout grid = new UiGridLayout(SLOT_COLS, SLOT_SPACING_X, SLOT_SPACING_Y, SLOT_HEIGHT);
         slotRects = grid.layout(layout.body, saveManager.getMaxSlots());
@@ -273,8 +273,8 @@ public class CharacterSelectState implements State {
     }
     
     private void updateDeleteConfirmationButtons() {
-        int windowWidth = Engine.instance().getWindow().getCanvas().getWidth();
-        int windowHeight = Engine.instance().getWindow().getCanvas().getHeight();
+        int windowWidth = Engine.instance().getWindow().getWidth();
+        int windowHeight = Engine.instance().getWindow().getHeight();
         MenuConfirmationModal.layoutButtonRow(windowWidth, windowHeight, DELETE_CONFIRM_BUTTON_WIDTH,
                 DELETE_CONFIRM_BUTTON_HEIGHT, 20, new Button[]{confirmDeleteButton, cancelDeleteButton});
     }
@@ -282,8 +282,8 @@ public class CharacterSelectState implements State {
     @Override
     public void render(Graphics g) {
         // Get window dimensions from the engine
-        int windowWidth = Engine.instance().getWindow().getCanvas().getWidth();
-        int windowHeight = Engine.instance().getWindow().getCanvas().getHeight();
+        int windowWidth = Engine.instance().getWindow().getWidth();
+        int windowHeight = Engine.instance().getWindow().getHeight();
         Graphics2D g2d = (Graphics2D) g;
         Resources.enableAntialiasing(g2d);
         

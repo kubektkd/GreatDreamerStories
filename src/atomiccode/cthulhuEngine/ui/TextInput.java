@@ -270,8 +270,19 @@ public class TextInput {
         return true;
     }
 
+    private static FontMetrics fontMetrics(Font font) {
+        BufferedImage image = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D graphics = image.createGraphics();
+        try {
+            graphics.setFont(font);
+            return graphics.getFontMetrics();
+        } finally {
+            graphics.dispose();
+        }
+    }
+
     private void updateCaretFromMouse(int mouseX) {
-        FontMetrics metrics = new java.awt.Canvas().getFontMetrics(textFont);
+        FontMetrics metrics = fontMetrics(textFont);
         int textStartX = x + TEXT_LEFT_INSET;
         int relativeX = Math.max(0, mouseX - textStartX);
 

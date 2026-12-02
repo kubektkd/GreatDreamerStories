@@ -599,8 +599,8 @@ public class CharacterCreationState implements State {
     }
 
     private void updateLayout() {
-        int windowWidth = Engine.instance().getWindow().getCanvas().getWidth();
-        int windowHeight = Engine.instance().getWindow().getCanvas().getHeight();
+        int windowWidth = Engine.instance().getWindow().getWidth();
+        int windowHeight = Engine.instance().getWindow().getHeight();
         layout = GeneralMenuLayout.fromViewport(windowWidth, windowHeight);
         layoutY = layout.content.y;
 
@@ -696,8 +696,8 @@ public class CharacterCreationState implements State {
         Graphics2D g2d = (Graphics2D) g;
         Resources.enableAntialiasing(g2d);
 
-        int windowWidth = Engine.instance().getWindow().getCanvas().getWidth();
-        int windowHeight = Engine.instance().getWindow().getCanvas().getHeight();
+        int windowWidth = Engine.instance().getWindow().getWidth();
+        int windowHeight = Engine.instance().getWindow().getHeight();
 
         GeneralMenuRenderer.drawPage(g2d, windowWidth, windowHeight);
         GeneralMenuRenderer.drawSubtleBackground(g2d, windowWidth, windowHeight);
